@@ -33,7 +33,24 @@ function extractOgImage(html: string): string | null {
   return null;
 }
 
+/** SSRF 防护:拒绝内网/本地/无 TLD 主机(feed 是半可信源,防恶意条目探测内网) */
+function isSafeHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h.includes('.')) return false; // 无 TLD(localhost / 内网短名)
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|::1|f[cd][0-9a-f]{2}:)/i.test(h)) return false;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return false; // 100.64/10 CGNAT
+  return true;
+}
+
 async function fetchOne(id: string, url: string): Promise<void> {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return;
+  }
+  if (!isSafeHost(host)) return;
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {

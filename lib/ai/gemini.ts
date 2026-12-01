@@ -1,9 +1,10 @@
 /**
  * 统一 AI 生成接口
- * 优先级:DEEPSEEK_API_KEY > ZHIPU_API_KEY > GROQ_API_KEY > GEMINI_API_KEY
+ * 优先级:ZHIPU_API_KEY > DEEPSEEK_API_KEY > GROQ_API_KEY > GEMINI_API_KEY
+ * (2026.12 调整:智谱提为首选——免费 · 无限次 · 国内直连,DeepSeek 欠费不再拖慢每次调用)
  *
- * DeepSeek: 国产 · 中文出色 · 稳定 · 便宜 · 需充值(¥10 起 · 够用几年)
  * Zhipu GLM-4-Flash: 国产 · 完全免费 · 无限次 · 中文尚可 · 中国区首选
+ * DeepSeek: 国产 · 中文出色 · 稳定 · 便宜 · 需充值(¥10 起 · 够用几年)
  * Groq: 14,400 req/day 免费 · 速度极快 · 但注册页对中国 IP blocked
  * Gemini: 1500 req/day 免费 · Free tier 常 503 / 429
  */
@@ -193,16 +194,16 @@ export async function generateWithAI(
   const errors: string[] = [];
   let attempts = 0;
 
-  if (hasDeepSeek) {
-    attempts++;
-    try { return await tryProvider('deepseek', () => callDeepSeek(prompt, params), attempts); }
-    catch (e: any) { errors.push('DeepSeek: ' + e.message); }
-  }
-
   if (hasZhipu) {
     attempts++;
     try { return await tryProvider('zhipu', () => callZhipu(prompt, params), attempts); }
     catch (e: any) { errors.push('Zhipu: ' + e.message); }
+  }
+
+  if (hasDeepSeek) {
+    attempts++;
+    try { return await tryProvider('deepseek', () => callDeepSeek(prompt, params), attempts); }
+    catch (e: any) { errors.push('DeepSeek: ' + e.message); }
   }
 
   if (hasGroq) {
