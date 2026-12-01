@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const news = await fetchAndStoreNews(200);
+    const news = await fetchAndStoreNews();
     const rel = await extractAndStoreReleases(30);
 
     // 预热六维卡片:给最新的高分资讯先生成好,用户点进卡片页即时可看(不用等 17s AI)

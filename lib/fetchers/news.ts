@@ -2,77 +2,78 @@
  * 从 aihot 公开 API 拉取 AI 资讯 → upsert 到 news_items 表
  * 每 30 分钟由 Vercel Cron 调用
  * 附:对新入库条目抓 OG 封面图(存 site_settings KV,失败静默)
+ *
+ * 2026.12 适配 aihot v2 接口:
+ * - 旧域名 aihot.virxact.com/api/public/* 已于 2026-10-31 停用(301 失效)
+ * - 新地址 aihot.news/api/v1/items:无分页参数,默认返回 selected 窗口 7d 的 50 条
+ * - 字段变化: url→links.original, permalink→links.aihot, source→{name} 对象, 新增 originalTitle/reason
  */
 import { db, newsItems } from '@/db';
 import { sql, inArray } from 'drizzle-orm';
 import { fetchOgImages } from '@/lib/fetchers/og-image';
 
-const AIHOT_ITEMS = 'https://aihot.virxact.com/api/public/items';
+const AIHOT_V1 = 'https://aihot.news/api/v1/items';
 
-interface AihotItem {
+interface AihotItemV2 {
   id: string;
   title: string;
-  url?: string;
-  permalink?: string;
-  publishedAt: string;
+  originalTitle?: string;
   summary?: string;
-  source?: string;
-  category?: string;
+  publishedAt: string;
+  discoveredAt?: string;
   score?: number;
+  category?: string;
+  selected?: boolean;
+  source?: { name?: string } | string;
+  links?: { original?: string; aihot?: string };
+  reason?: string;
 }
 
-async function paginate(mode: 'selected' | 'all', target: number): Promise<AihotItem[]> {
-  const items: AihotItem[] = [];
-  let cursor: string | null = null;
+/** 规范化 source(新接口是 {name} 对象,兼容旧字符串) */
+function sourceName(s: AihotItemV2['source']): string | null {
+  if (!s) return null;
+  if (typeof s === 'string') return s;
+  return s.name || null;
+}
+
+/** 拉一个窗口的条目(window: 24h | 7d) */
+async function fetchWindow(window: '24h' | '7d'): Promise<AihotItemV2[]> {
+  const url = `${AIHOT_V1}?window=${window}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (ai-lens-fetcher)' },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error(`aihot v1 ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  const data = (await res.json()) as { items?: AihotItemV2[] };
+  return data.items || [];
+}
+
+export async function fetchAndStoreNews() {
+  // 两个窗口合并(24h 保新鲜,7d 保覆盖),按 id 去重
+  const results = await Promise.allSettled([fetchWindow('24h'), fetchWindow('7d')]);
   const seen = new Set<string>();
-
-  while (items.length < target) {
-    const url = new URL(AIHOT_ITEMS);
-    url.searchParams.set('mode', mode);
-    url.searchParams.set('take', '50');
-    if (cursor) url.searchParams.set('cursor', cursor);
-
-    const res = await fetch(url.toString(), {
-      headers: { 'User-Agent': 'Mozilla/5.0 (ai-lens-fetcher)' },
-      cache: 'no-store',
-    });
-    if (!res.ok) throw new Error(`aihot ${res.status}`);
-    const data = (await res.json()) as { items: AihotItem[]; nextCursor: string | null; hasNext: boolean };
-
-    for (const it of data.items || []) {
+  const items: AihotItemV2[] = [];
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue;
+    for (const it of r.value) {
       if (!seen.has(it.id)) {
         seen.add(it.id);
         items.push(it);
       }
     }
-
-    cursor = data.nextCursor;
-    if (!data.hasNext || !cursor) break;
-    await new Promise((r) => setTimeout(r, 300));
   }
-
-  return items.slice(0, target);
-}
-
-export async function fetchAndStoreNews(target = 200) {
-  // Selected 优先,不够再从 all 补
-  let items = await paginate('selected', target);
-  if (items.length < target) {
-    const seen = new Set(items.map((i) => i.id));
-    const extras = (await paginate('all', target + 100)).filter((i) => !seen.has(i.id));
-    items = items.concat(extras.slice(0, target - items.length));
-  }
+  if (results.every((r) => r.status === 'rejected')) throw new Error('aihot v1 全部窗口失败');
   items.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
-  if (items.length === 0) return { inserted: 0, updated: 0, total: 0 };
+  if (items.length === 0) return { total: 0, inserted: 0, covers: 0 };
 
   const rows = items.map((it) => ({
     id: it.id,
     title: it.title,
-    url: it.url || null,
-    permalink: it.permalink || null,
+    url: it.links?.original || it.links?.aihot || null,
+    permalink: it.links?.aihot || null,
     summary: it.summary || null,
-    source: it.source || null,
+    source: sourceName(it.source),
     category: it.category || null,
     score: it.score ?? 50,
     publishedAt: new Date(it.publishedAt),
