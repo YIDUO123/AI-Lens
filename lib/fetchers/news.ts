@@ -100,11 +100,11 @@ export async function fetchAndStoreNews() {
       },
     });
 
-  // 新条目抓封面图(并发 4 · 单条 4s 超时 · 最多 12 条/run)· 失败静默
+  // 新条目抓封面图(并发 4 · 单条 4s 超时 · 最多 6 条/run,防止 cron/news 撞 60s 函数上限)· 失败静默
   let covers = 0;
   if (fresh.length > 0) {
     try {
-      covers = await fetchOgImages(fresh.map((r) => ({ id: r.id, url: r.url! })));
+      covers = await fetchOgImages(fresh.map((r) => ({ id: r.id, url: r.url! })), 6);
     } catch {
       covers = 0;
     }
